@@ -10,6 +10,7 @@ const Brands = (() => {
   const RAW = 'https://raw.githubusercontent.com/Donkie/SpoolmanDB/main/filaments/';
   const LIST_URL = 'https://api.github.com/repos/Donkie/SpoolmanDB/contents/filaments';
   let lines = null, loading = null;
+  let refreshedAt = 0; // "Refresh now": anything cached before this is downloaded again
 
   const slug = s => s.toLowerCase().replace(/\+/g, '-plus').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
   const cap = s => s.charAt(0).toUpperCase() + s.slice(1);
@@ -58,7 +59,7 @@ const Brands = (() => {
   // Fetch a JSON file through the shared IndexedDB cache (one week).
   async function cachedJson(key, url, force = false) {
     const cached = await Catalog.kvGet(key);
-    if (!force && cached && Date.now() - cached.ts < MAX_AGE) return cached.data;
+    if (!force && cached && Date.now() - cached.ts < MAX_AGE && cached.ts >= refreshedAt) return cached.data;
     try {
       const r = await fetch(url, { cache: 'no-cache' });
       if (!r.ok) throw new Error('SpoolmanDB HTTP ' + r.status);
@@ -66,7 +67,7 @@ const Brands = (() => {
       await Catalog.kvSet(key, { ts: Date.now(), data });
       return data;
     } catch (err) {
-      if (cached) return cached.data;
+      if (cached && !force) return cached.data;
       throw err;
     }
   }
@@ -74,6 +75,7 @@ const Brands = (() => {
   async function load(force = false) {
     if (lines && !force) return lines;
     if (loading) return loading;
+    if (force) { refreshedAt = Date.now(); for (const k in perBrand) delete perBrand[k]; }
     loading = (async () => {
       const out = [];
       for (const src of SOURCES) out.push(...build(src, await cachedJson('brand-' + src.key + '-v1', src.url, force)));

@@ -38,7 +38,13 @@
 
 <!-- ============ BOOT ============ -->
 <div x-show="configured && (booting || (session && !me && !isPublic))" class="min-h-screen grid place-items-center" role="status" aria-live="polite">
-  <div class="text-center"><img src="favicon.svg" alt="" class="w-16 h-16 mx-auto animate-bounce"><p class="mt-2 text-slate-500">Loading…</p></div>
+  <div class="text-center"><img src="favicon.svg" alt="" class="w-16 h-16 mx-auto" :class="!loadErr && 'animate-bounce'"><p x-show="!loadErr" class="mt-2 text-slate-500">Loading…</p>
+    <div x-show="loadErr" x-cloak class="mt-3 px-4">
+      <p class="font-semibold">Couldn’t load your stock</p>
+      <p class="mt-1 text-sm text-slate-500" x-text="loadErr"></p>
+      <button type="button" @click="afterLogin()" class="mt-4 min-h-[44px] rounded-xl bg-indigo-600 px-6 font-semibold text-white">Try again</button>
+      <button type="button" @click="signOut()" class="link block mx-auto mt-3 text-sm">Log out</button>
+    </div></div>
 </div>
 
 <!-- ============ AUTH ============ -->
@@ -507,7 +513,7 @@
             <label class="block"><span class="lbl">Material</span><input x-model="edit.material" required class="field mt-1 uppercase"></label>
             <label class="block"><span class="lbl">Colour</span><input type="color" x-model="edit.hex" class="mt-1 w-full h-12 rounded-xl border-2 border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900"></label>
             <label class="block"><span class="lbl">Location</span>
-              <select x-model="edit.location" class="field mt-1"><template x-for="l in locations" :key="l"><option :value="l" x-text="l" :selected="l === edit.location"></option></template></select></label>
+              <select x-model="edit.location" class="field mt-1"><template x-for="l in locations" :key="l"><option :value="l" x-text="l" :selected="l === edit.location"></option></template><template x-if="!locations.includes(edit.location)"><option :value="edit.location" x-text="edit.location" selected></option></template></select></label>
             <label class="block"><span class="lbl">Filament when new (g)</span><input type="number" min="1" x-model="edit.initial_g" required class="field mt-1"></label>
             <label class="block"><span class="lbl">Empty spool weight (g)</span><input type="number" min="0" x-model="edit.spool_weight_g" class="field mt-1"></label>
             <label class="block"><span class="lbl">Warn me below (g)</span>
@@ -716,8 +722,8 @@
         </fieldset>
         <div class="grid grid-cols-2 gap-3">
           <label class="block" x-show="add.custom"><span class="lbl" x-text="simple ? 'How many rolls?' : 'Quantity'"></span><input type="number" min="1" max="20" x-model="add.qty" class="field mt-1"></label>
-          <label class="block" x-show="!simple"><span class="lbl">Filament per roll (g)</span><input type="number" min="1" x-model="add.initial" class="field mt-1"></label>
-          <label class="block" x-show="!simple"><span class="lbl" x-text="add.refill ? 'Reusable spool (g)' : 'Empty spool (g)'"></span><input type="number" min="0" x-model="add.spoolWeight" placeholder="unknown" class="field mt-1"></label>
+          <label class="block" x-show="!simple"><span class="lbl">Filament per roll (g)</span><input type="number" min="1" x-model="add.initial" :placeholder="add.perRoll.initial ? 'as listed for each' : '1000'" class="field mt-1"></label>
+          <label class="block" x-show="!simple"><span class="lbl" x-text="add.refill ? 'Reusable spool (g)' : 'Empty spool (g)'"></span><input type="number" min="0" x-model="add.spoolWeight" :placeholder="add.perRoll.spool && !add.refill ? 'as listed for each' : 'unknown'" class="field mt-1"></label>
           <label class="block" x-show="adult && !simple"><span class="lbl">Warn me below (g)</span><input type="number" min="0" x-model="add.min" :placeholder="'default ' + (me?.household?.default_min_g ?? 200)" class="field mt-1"></label>
         </div>
         <button type="submit" :disabled="add.saving" class="w-full h-14 rounded-2xl bg-indigo-600 disabled:opacity-60 text-white text-lg font-bold" x-text="add.saving ? 'Saving…' : (addTotal > 1 ? `Save ${addTotal} spools` : 'Save')"></button>

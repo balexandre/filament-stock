@@ -108,6 +108,8 @@ the UI must cope with the signup endpoint returning an error.
   *Search* is free text. Both put rows in `add.picks` (`[{ f, qty }]`), so one save can create
   spools of several colours (a 4-colour multi-pack). Multi-spool saves only offer non-printer
   locations (Shelf, Dry box, shared boxes); every created spool is moved there.
+  When the picks differ in weight, the weight fields start empty ("as listed for each", `add.perRoll`)
+  and every roll is saved with its own SpoolmanDB weight.
   - Brand = `manufacturer`; the id prefix (`sunlu` in `sunlu_petg_…`) names the brand's source
     file. A few files are cased differently, so `Brands.linesOf()` matches against the folder
     listing (GitHub API, cached a week) and falls back to `<prefix>.json`.
@@ -146,7 +148,8 @@ the UI must cope with the signup endpoint returning an error.
    with large preset chips (5 / 10 / 25 / 50 / 100 g), a big number field and one big button.
 2. **Undo, not "are you sure?".** After logging, show a toast with *Undo* for 10 s.
 3. **Colour first.** Spools are recognised by a big colour swatch + friendly name, then material.
-4. **Traffic-light stock bars:** green > 2× minimum, amber ≤ 2× minimum, red ≤ minimum.
+4. **Traffic-light stock bars:** red when all spools of the filament together are ≤ its minimum (same rule
+   as the `shopping_list` view, see `filamentStock()`), amber when this spool is ≤ 2× minimum, else green.
    Always pair colour with text/icon ("Low", "Order now") — never colour alone.
 5. **Simple mode** (always on for `is_kid` profiles, toggle for adults): root font 18 px, plain
    words ("plastic left", "beads are tired"), hides delete/edit/minimums/history.
