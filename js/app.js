@@ -209,7 +209,7 @@ document.addEventListener('alpine:init', () => {
       switch (this.route) {
         case 'home': this.loadSpools(); this.loadShop(); this.loadDry(); break;
         case 'pick': this.loadSpools(); break;
-        case 's': this.openSpool(this.param); if (!this.drySpots.length) this.loadDry(); this.loadLines(); break;
+        case 's': this.openSpool(this.param); this.loadSpools(); /* status() needs the other rolls */ if (!this.drySpots.length) this.loadDry(); this.loadLines(); break;
         case 'edit': this.openSpool(this.param, true); break;
         case 'add': this.add = freshAdd(); if (this.pendingLoc) { this.add.location = this.pendingLoc; this.pendingLoc = null; } this.loadCatalog(); this.loadDry(); break;
         case 'labels':
@@ -793,10 +793,18 @@ document.addEventListener('alpine:init', () => {
         : `linear-gradient(#${s.color_hex || '888888'}, #${s.color_hex || '888888'})`;
       return `background: radial-gradient(circle closest-side, #9ca3af 0 14%, #26282c 14% ${hub}%, transparent ${hub}%), ${colour}`;
     },
+    // Grams left of a spool's filament over all its spools, and its minimum: grouped the same way as
+    // the shopping_list view, so "Order now" on a spool and the To order list always agree.
+    filamentStock(s) {
+      const key = x => x.spoolman_id || `${x.brand}|${x.name}|${x.material}`.toLowerCase();
+      const all = [s, ...this.spools.filter(x => x.id !== s.id && key(x) === key(s))];
+      return { total: all.reduce((n, x) => n + +x.remaining_g, 0), min: Math.max(...all.map(x => +x.effective_min_g)) };
+    },
+    // red: the filament needs ordering · amber: this roll is getting low (there may be another one)
     status(s) {
-      const r = +s.remaining_g, m = +s.effective_min_g;
+      const r = +s.remaining_g, { total, min: m } = this.filamentStock(s);
       if (r <= 0) return { key: 'empty', label: this.simple ? '🫙 Empty' : '⚫ Empty', bar: 'bg-slate-500', cls: 'text-slate-600 dark:text-slate-300' };
-      if (r <= m) return { key: 'low', label: this.simple ? '🔴 Almost empty' : '🔴 Order now', bar: 'bg-red-600', cls: 'text-red-700 dark:text-red-300' };
+      if (total <= m) return { key: 'low', label: this.simple ? '🔴 Almost empty' : '🔴 Order now', bar: 'bg-red-600', cls: 'text-red-700 dark:text-red-300' };
       if (r <= 2 * m) return { key: 'mid', label: this.simple ? '🟡 Getting low' : '🟡 Low', bar: 'bg-amber-500', cls: 'text-amber-700 dark:text-amber-300' };
       return { key: 'ok', label: '🟢 OK', bar: 'bg-emerald-500', cls: 'text-emerald-700 dark:text-emerald-300' };
     },

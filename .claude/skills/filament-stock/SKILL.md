@@ -148,7 +148,8 @@ the UI must cope with the signup endpoint returning an error.
    with large preset chips (5 / 10 / 25 / 50 / 100 g), a big number field and one big button.
 2. **Undo, not "are you sure?".** After logging, show a toast with *Undo* for 10 s.
 3. **Colour first.** Spools are recognised by a big colour swatch + friendly name, then material.
-4. **Traffic-light stock bars:** green > 2× minimum, amber ≤ 2× minimum, red ≤ minimum.
+4. **Traffic-light stock bars:** red when all spools of the filament together are ≤ its minimum (same rule
+   as the `shopping_list` view, see `filamentStock()`), amber when this spool is ≤ 2× minimum, else green.
    Always pair colour with text/icon ("Low", "Order now") — never colour alone.
 5. **Simple mode** (always on for `is_kid` profiles, toggle for adults): root font 18 px, plain
    words ("plastic left", "beads are tired"), hides delete/edit/minimums/history.
