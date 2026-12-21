@@ -24,7 +24,7 @@ const api = (() => {
     })),
     resetPassword: (email) => q(sb.auth.resetPasswordForEmail(email, { redirectTo: here() })),
     updatePassword: (password) => q(sb.auth.updateUser({ password })),
-    signOut: () => sb.auth.signOut(),
+    signOut: () => q(sb.auth.signOut()),
 
     // ---- profile / household ----
     me: (id) => q(sb.from('profiles').select('*, household:households(*)').eq('id', id).single()),

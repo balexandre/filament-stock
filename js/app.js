@@ -30,6 +30,7 @@ const freshAdd = () => ({
   // guided picker: Brand › Material › Type › Colours
   g: { missing: { open: false, name: '', hex: '#888888' }, brandQ: '', allBrands: false, brand: null, items: [], mat: null, groups: [], line: null, state: 'idle' },
   picks: [], // [{ f: catalogue filament, qty }] — several colours can be added in one go
+  perRoll: { initial: false, spool: false }, // picks differ in weight: an empty field means "as listed for each roll"
   refill: false, // came without a spool (wound onto a reusable one)
   brand: '', name: '', material: 'PLA', hex: '#888888',
   location: SEALED, initial: 1000, spoolWeight: '', min: '', qty: 1,
@@ -43,6 +44,7 @@ document.addEventListener('alpine:init', () => {
     session: null,
     me: null,
     loadingMe: false,
+    loadErr: '', // signed in, but the profile couldn't be loaded (e.g. offline): shows a Retry button
     auth: { mode: 'login', email: '', password: '', name: '', invite: '', msg: '', err: '', busy: false },
 
     route: 'home',
@@ -143,11 +145,12 @@ document.addEventListener('alpine:init', () => {
       });
     },
     async afterLogin() {
-      this.loadingMe = true;
+      if (!this.session || this.loadingMe) return;
+      this.loadingMe = true; this.loadErr = '';
       try {
         this.me = await api.me(this.session.user.id);
         this.myName = this.me.display_name;
-      } catch (e) { this.fail(e); } finally { this.loadingMe = false; }
+      } catch (e) { console.error(e); this.loadErr = this.friendly(e); } finally { this.loadingMe = false; }
       this.onRoute();
     },
     async doAuth() {
@@ -170,7 +173,7 @@ document.addEventListener('alpine:init', () => {
         a.err = this.friendly(e);
       } finally { a.busy = false; }
     },
-    async signOut() { await api.signOut(); this.go(''); },
+    async signOut() { try { await api.signOut(); this.go(''); } catch (e) { this.fail(e); } },
     theme: store.get('theme') || 'system',
     get themeLabel() { return { system: 'System', light: 'Light', dark: 'Dark' }[this.theme]; },
     get nextThemeLabel() { return { system: 'Light', light: 'Dark', dark: 'System' }[this.theme]; },
@@ -229,27 +232,34 @@ document.addEventListener('alpine:init', () => {
 
     async openSpool(code, forEdit = false) {
       this.notFound = false; this.grams = ''; this.note = ''; this.scale = ''; this.logMode = 'used'; this.history = [];
+      this.edit = null;
+      const wanted = () => ['s', 'edit'].includes(this.route) && this.param === code; // false once you opened something else
       this.current = this.spools.find(s => s.code === (code || '').toUpperCase()) || null;
       try {
         const s = await api.spoolByCode(code || '');
+        if (!wanted()) return;
         if (!s) { this.current = null; this.notFound = true; return; }
         this.current = s;
         this.emptyW = s.spool_weight_g ?? '';
         if (forEdit) {
           this.edit = {
             id: s.id, code: s.code, name: s.name, brand: s.brand, material: s.material,
-            hex: '#' + (s.color_hex || '888888').slice(0, 6), location: s.location, initial_g: +s.initial_g,
+            hex: '#' + (s.color_hex || '888888').slice(0, 6), hexWas: '#' + (s.color_hex || '888888').slice(0, 6), location: s.location, initial_g: +s.initial_g,
             spool_weight_g: s.spool_weight_g ?? '', notes: s.notes || '', spoolman_id: s.spoolman_id,
             min: s.spoolman_id ? (s.filament_min_g ?? '') : (s.min_g ?? ''), saving: false,
           };
         }
-        if (!this.simple || forEdit) this.history = await api.history(s.id);
+        if (!this.simple || forEdit) {
+          const history = await api.history(s.id);
+          if (wanted()) this.history = history;
+        }
       } catch (e) { this.fail(e); }
     },
 
     applyDelta(s, g) {
       const used = +s.used_g + g;
-      for (const t of [s, this.spools.find(x => x.id === s.id)]) {
+      const same = this.current?.id === s.id ? this.current : null; // reloaded since? then it's another object
+      for (const t of new Set([s, same, this.spools.find(x => x.id === s.id)])) {
         if (!t) continue;
         t.used_g = used;
         t.remaining_g = Math.max(0, +t.initial_g - used);
@@ -283,7 +293,8 @@ document.addEventListener('alpine:init', () => {
       const empty = +this.emptyW;
       if (!s || !(+this.scale > 0) || this.emptyW === '' || this.busy) return;
       const now = Math.max(0, +this.scale - empty);
-      const delta = Math.round((+s.remaining_g - now) * 100) / 100;
+      // from initial − used, not remaining_g: that one stops at 0 even when more was logged than the spool held
+      const delta = Math.round((+s.initial_g - +s.used_g - now) * 100) / 100;
       this.busy = true;
       try {
         if (this.adult && s.spool_weight_g === null) {
@@ -327,8 +338,8 @@ document.addEventListener('alpine:init', () => {
       } catch (e) { this.catalog.state = 'error'; this.catalog.err = e.message; }
     },
     searchCatalog() { this.add.results = Catalog.search(this.add.q); },
-    // a search result: just that one filament
-    pickFilament(f) { this.add.picks = [{ f, qty: 1 }]; this.toDetails(); },
+    // a search result: added to the colours picked so far
+    pickFilament(f) { if (!this.pickQty(f)) this.bumpPick(f, 1); this.toDetails(); },
     customFilament() { Object.assign(this.add, { picks: [], custom: true, step: 2 }); },
 
     // ---------- guided picker: Brand › Material › Type › Colours ----------
@@ -433,12 +444,15 @@ document.addEventListener('alpine:init', () => {
     toDetails() {
       const a = this.add, f = a.picks[0]?.f;
       if (!f) return;
-      Object.assign(a, { custom: false, step: 2, initial: f.weight || 1000, spoolWeight: a.refill ? '' : (f.spool_weight ?? '') });
+      const differ = key => a.picks.some(p => p.f[key] !== f[key]);
+      a.perRoll = { initial: differ('weight'), spool: differ('spool_weight') };
+      Object.assign(a, { custom: false, step: 2, initial: a.perRoll.initial ? '' : f.weight || 1000,
+        spoolWeight: a.refill || a.perRoll.spool ? '' : (f.spool_weight ?? '') });
       if (!this.addLocations.includes(a.location)) a.location = SEALED;
     },
     setRefill(on) {
       this.add.refill = on;
-      this.add.spoolWeight = on ? '' : (this.add.picks[0]?.f.spool_weight ?? '');
+      this.add.spoolWeight = on || this.add.perRoll.spool ? '' : (this.add.picks[0]?.f.spool_weight ?? '');
     },
     async saveAdd() {
       const a = this.add;
@@ -466,7 +480,10 @@ document.addEventListener('alpine:init', () => {
         } else {
           for (const { f, qty } of a.picks) {
             const base = {
-              ...common, spoolman_id: f.custom ? null : f.id, brand: f.brand, name: f.name, material: f.material,
+              ...common,
+              initial_g: a.initial === '' && a.perRoll.initial ? f.weight || 1000 : common.initial_g,
+              spool_weight_g: a.spoolWeight === '' && a.perRoll.spool && !a.refill ? f.spool_weight : common.spool_weight_g,
+              spoolman_id: f.custom ? null : f.id, brand: f.brand, name: f.name, material: f.material,
               color_hex: f.hex, color_hexes: f.hexes, diameter: f.diameter,
               extruder_temp: f.extruder_temp, bed_temp: f.bed_temp,
             };
@@ -475,12 +492,15 @@ document.addEventListener('alpine:init', () => {
           }
         }
         const created = await api.addSpools(rows);
-        if (this.isPrinterLoc(a.location)) for (const c of created) await api.moveSpool(c.id, a.location);
-        if (!a.custom && this.adult && a.min !== '') {
-          for (const id of new Set(a.picks.filter(p => !p.f.custom).map(p => p.f.id))) await api.setFilamentMin(this.me.household_id, id, +a.min);
-        }
+        // The spools exist now: show their codes whatever happens next, so nobody presses Save again and gets them twice.
         a.created = created.map(c => c.code);
         a.step = 3;
+        try {
+          if (this.isPrinterLoc(a.location)) for (const c of created) await api.moveSpool(c.id, a.location);
+          if (!a.custom && this.adult && a.min !== '') {
+            for (const id of new Set(a.picks.filter(p => !p.f.custom).map(p => p.f.id))) await api.setFilamentMin(this.me.household_id, id, +a.min);
+          }
+        } catch (e) { console.error(e); this.showToast('⚠️ Added, but check its location and minimum: ' + this.friendly(e)); }
         this.loadSpools();
       } catch (e) { this.fail(e); } finally { a.saving = false; }
     },
@@ -493,9 +513,11 @@ document.addEventListener('alpine:init', () => {
       try {
         const patch = {
           name: e.name.trim(), brand: e.brand.trim(), material: e.material.trim().toUpperCase(),
-          color_hex: e.hex.replace('#', '').toUpperCase(), initial_g: +e.initial_g,
+          initial_g: +e.initial_g,
           spool_weight_g: e.spool_weight_g === '' ? null : +e.spool_weight_g, notes: e.notes.trim() || null,
         };
+        // only when you picked another colour: keeps "no colour", see-through and multi-colour spools as they are
+        if (e.hex !== e.hexWas) Object.assign(patch, { color_hex: e.hex.replace('#', '').toUpperCase(), color_hexes: null });
         if (!e.spoolman_id) patch.min_g = e.min === '' ? null : +e.min;
         await api.updateSpool(e.id, patch);
         if (e.spoolman_id) await api.setFilamentMin(this.me.household_id, e.spoolman_id, e.min === '' ? null : +e.min);
@@ -568,10 +590,10 @@ document.addEventListener('alpine:init', () => {
     },
 
     // ---------- desiccant ----------
-    async loadDry() { try { this.drySpots = await api.drySpots(); } catch (e) { this.fail(e); } },
+    async loadDry() { try { this.drySpots = (await api.drySpots()).map(d => ({ ...d, savedName: d.name })); } catch (e) { this.fail(e); } },
     dryStatus(d) {
       if (!d.last_changed_at) return { key: 'unknown', pct: 0, bar: 'bg-slate-400', cls: 'text-slate-600 dark:text-slate-300',
-        label: this.simple ? '❓ Not logged yet' : '❓ Not logged yet' };
+        label: '❓ Not logged yet' };
       const days = Math.floor((Date.now() - new Date(d.last_changed_at)) / 86400000);
       const left = d.interval_days - days, pct = Math.min(100, Math.round((days / d.interval_days) * 100));
       const plural = n => n + ' day' + (n === 1 ? '' : 's');
@@ -637,15 +659,30 @@ document.addEventListener('alpine:init', () => {
         });
       } catch (e) { this.fail(e); } finally { x.busy = false; }
     },
+    // "Shelf" or "AMS 1" as a box name would mix it up with that location
+    nameTaken(name) {
+      if (!BASE_LOCATIONS.some(l => l.toLowerCase() === name.toLowerCase())) return false;
+      this.showToast(`“${name}” is already a location. Pick another name.`);
+      return true;
+    },
     async saveDrySpot(d) {
       const days = Math.round(+d.interval_days);
       if (!d.name.trim() || !(days >= 1 && days <= 365)) { this.showToast('Give it a name and 1–365 days'); return; }
-      try { await api.updateDrySpot(d.id, { name: d.name.trim(), interval_days: days, active: !!d.active }); this.showToast('Saved ✅'); this.loadDry(); }
-      catch (e) { this.fail(e); }
+      const name = d.name.trim(), renamed = d.kind === 'box' && name !== d.savedName;
+      if (renamed && this.nameTaken(name)) return;
+      try {
+        await api.updateDrySpot(d.id, { name, interval_days: days, active: !!d.active });
+        // a spool's location is the box's name, so the spools inside move along
+        if (renamed) {
+          for (const s of await api.spools()) if (s.location === d.savedName) await api.moveSpool(s.id, name);
+          this.loadSpools();
+        }
+        this.showToast('Saved ✅'); this.loadDry();
+      } catch (e) { this.fail(e); }
     },
     async addDrySpot() {
       const name = this.newSpot.trim();
-      if (!name) return;
+      if (!name || this.nameTaken(name)) return;
       try {
         await api.addDrySpot({ name, kind: 'box', interval_days: 30, sort: Math.max(0, ...this.drySpots.map(d => d.sort)) + 1 });
         this.newSpot = ''; this.showToast(`${name} added 📦`); this.loadDry();
@@ -688,8 +725,9 @@ document.addEventListener('alpine:init', () => {
     },
     async refreshCatalogs() {
       await this.loadCatalog(true);
-      try { this.lines = await Brands.load(true); this.linesState = 'ready'; } catch { /* keep cached */ }
-      this.showToast('Catalogue updated ✅');
+      let ok = this.catalog.state === 'ready';
+      try { this.lines = await Brands.load(true); this.linesState = 'ready'; } catch (e) { console.error(e); ok = false; }
+      this.showToast(ok ? 'Catalogue updated ✅' : '⚠️ Couldn’t download all of SpoolmanDB. Your saved copy still works.');
     },
 
     // ---------- SpoolmanDB upstream ----------

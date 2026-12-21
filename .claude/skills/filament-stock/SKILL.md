@@ -108,6 +108,8 @@ the UI must cope with the signup endpoint returning an error.
   *Search* is free text. Both put rows in `add.picks` (`[{ f, qty }]`), so one save can create
   spools of several colours (a 4-colour multi-pack). Multi-spool saves only offer non-printer
   locations (Shelf, Dry box, shared boxes); every created spool is moved there.
+  When the picks differ in weight, the weight fields start empty ("as listed for each", `add.perRoll`)
+  and every roll is saved with its own SpoolmanDB weight.
   - Brand = `manufacturer`; the id prefix (`sunlu` in `sunlu_petg_…`) names the brand's source
     file. A few files are cased differently, so `Brands.linesOf()` matches against the folder
     listing (GitHub API, cached a week) and falls back to `<prefix>.json`.

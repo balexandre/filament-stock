@@ -66,7 +66,8 @@ const Catalog = (() => {
         items = normalize(await r.json());
         await idbSet(KEY, { ts: Date.now(), items });
       } catch (e) {
-        if (cached) items = cached.items; else throw e;
+        if (cached) items = cached.items;
+        if (!cached || force) throw e; // "Refresh now" has to say so when it didn't work
       }
       return items;
     })();
